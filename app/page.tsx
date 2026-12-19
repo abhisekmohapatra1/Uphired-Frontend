@@ -1,529 +1,689 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { api, safeJobUrl } from "./lib/api";
+import SaveJob from "./components/SaveJob";
 
-interface Job {
+type Job = {
   title: string;
   company: string;
   score: number;
   url: string;
   skills: string[];
-  location?: string;
-  salary?: string;
-  source?: string;
-}
-
-interface LogEntry {
-  type: "log" | "complete" | "error";
-  message?: string;
-  node?: string;
-  status?: string;
-  result?: { report: string; jobs: Job[] };
-}
-
-const SITES = [
-  { id: "linkedin",    label: "LinkedIn",    color: "#0A66C2", icon: "in" },
-  { id: "remoteok",    label: "RemoteOK",    color: "#10b981", icon: "R" },
-  { id: "indeed",      label: "Indeed",      color: "#2563eb", icon: "i" },
-  { id: "naukri",      label: "Naukri",      color: "#f97316", icon: "N" },
-  { id: "wellfound",   label: "Wellfound",   color: "#a855f7", icon: "W" },
-  { id: "ycombinator", label: "YC Jobs",     color: "#f97316", icon: "Y" },
+  matched_skills: string[];
+  missing_skills: string[];
+  match_reasons: string[];
+  location: string;
+  salary: string;
+  source: string;
+};
+type Result = {
+  jobs: Job[];
+  report: string;
+  review_required: boolean;
+  proposed_queries: string[];
+  broadened: boolean;
+  warnings: string[];
+  quality: { candidates?: number; filtered?: number; duplicates?: number };
+};
+type Run = {
+  status: "running" | "done" | "error" | "cancelled";
+  logs: string[];
+  current_node?: string;
+  result?: Result;
+  error?: string;
+};
+type History = {
+  id: string;
+  query: string;
+  status: string;
+  created_at: string;
+  count: number;
+};
+const sites = [
+  "linkedin",
+  "remoteok",
+  "indeed",
+  "naukri",
+  "wellfound",
+  "ycombinator",
 ];
-
-const PIPELINE_STEPS = [
-  { key: "planner",   label: "Plan",    icon: "🧠" },
-  { key: "browser",   label: "Search",  icon: "🌐" },
-  { key: "extractor", label: "Extract", icon: "📄" },
-  { key: "ranker",    label: "Rank",    icon: "⬇️" },
-  { key: "summary",   label: "Report",  icon: "📊" },
-];
-
-type StepState = "idle" | "active" | "done";
+const field = "input w-full px-3 py-2.5 rounded-xl text-sm";
 
 export default function Home() {
-  const router = useRouter();
-  const [query, setQuery]             = useState("");
-  const [skillInput, setSkillInput]   = useState("");
-  const [skills, setSkills]           = useState(["Python", "JavaScript", "React", "SQL"]);
-  const [experience, setExperience]   = useState(2);
-  const [market, setMarket]           = useState("global");
-  const [activeSites, setActiveSites] = useState(["linkedin", "remoteok", "indeed"]);
-  const [logs, setLogs]               = useState<string[]>([]);
-  const [jobs, setJobs]               = useState<Job[]>([]);
-  const [report, setReport]           = useState("");
-  const [status, setStatus]           = useState<"idle"|"running"|"done"|"error">("idle");
-  const [pipelineSteps, setPipelineSteps] = useState<Record<string, StepState>>({});
-  const [sortBy, setSortBy]           = useState<"score"|"company">("score");
-  const [isLoggedIn, setIsLoggedIn]   = useState(false);
-
-  const logEndRef = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const [skills, setSkills] = useState("");
+  const [experience, setExperience] = useState(0);
+  const [activeSites, setActiveSites] = useState([
+    "linkedin",
+    "remoteok",
+    "indeed",
+  ]);
+  const [broadening, setBroadening] = useState("review");
+  const [relevance, setRelevance] = useState("balanced");
+  const [location, setLocation] = useState("");
+  const [remoteOnly, setRemoteOnly] = useState(false);
+  const [minScore, setMinScore] = useState(0);
+  const [workflowId, setWorkflowId] = useState("");
+  const [pollRevision, setPollRevision] = useState(0);
+  const [run, setRun] = useState<Run | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sortBy, setSortBy] = useState("score");
+  const [history, setHistory] = useState<History[] | null>(null);
+  const running = busy || run?.status === "running";
 
   useEffect(() => {
-    setIsLoggedIn(!!localStorage.getItem("token"));
+    const timer = setTimeout(
+      () => setWorkflowId(localStorage.getItem("active-search") || ""),
+      0,
+    );
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [logs]);
-
-  const addSkill = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      const v = skillInput.trim();
-      if (v && !skills.includes(v)) setSkills(prev => [...prev, v]);
-      setSkillInput("");
+    if (!workflowId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    async function poll() {
+      try {
+        const next = await api<Run>(`/job-results/${workflowId}`);
+        if (stopped) return;
+        failures = 0;
+        setRun(next);
+        setError("");
+        if (next.status === "running") timer = setTimeout(poll, 1500);
+        else localStorage.removeItem("active-search");
+      } catch (e) {
+        if (stopped) return;
+        failures += 1;
+        setError(e instanceof Error ? e.message : "Could not load search");
+        if (failures < 3) timer = setTimeout(poll, 2500);
+        else {
+          setRun((previous) =>
+            previous?.status === "running"
+              ? {
+                  ...previous,
+                  status: "error",
+                  error:
+                    "Connection interrupted. Open Recent searches to reconnect.",
+                }
+              : previous,
+          );
+        }
+      }
     }
-  };
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [workflowId, pollRevision]);
 
-  const removeSkill = (s: string) => setSkills(prev => prev.filter(x => x !== s));
-
-  const toggleSite = (id: string) =>
-    setActiveSites(prev =>
-      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
-    );
-
-  const setPipStep = (name: string, state: StepState) =>
-    setPipelineSteps(prev => ({ ...prev, [name]: state }));
-
-  const sortedJobs = [...jobs].sort((a, b) =>
-    sortBy === "score"
-      ? (b.score || 0) - (a.score || 0)
-      : (a.company || "").localeCompare(b.company || "")
-  );
-
-  const userSkillsLow  = skills.map(s => s.toLowerCase());
-  const matchedSkills  = new Set<string>();
-  const missingSkills  = new Set<string>();
-  jobs.forEach(j => (j.skills || []).forEach(s => {
-    if (userSkillsLow.includes(s.toLowerCase())) matchedSkills.add(s);
-    else missingSkills.add(s);
-  }));
-
-  async function startSearch() {
-    if (!query.trim()) return;
-    setLogs([]); setJobs([]); setReport("");
-    setStatus("running"); setPipelineSteps({});
-
+  function attach(id: string) {
+    localStorage.setItem("active-search", id);
+    setRun({ status: "running", logs: [] });
+    setWorkflowId(id);
+    setHistory(null);
+    setPollRevision((value) => value + 1);
+  }
+  async function search(event: React.FormEvent) {
+    event.preventDefault();
+    if (running) return;
+    setBusy(true);
+    setError("");
     try {
-      const token = localStorage.getItem("token");
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
-      const res = await fetch("/api/search-jobs", {
+      const response = await api<{ workflow_id: string }>("/search-jobs", {
         method: "POST",
-        headers,
         body: JSON.stringify({
-          query, skills, experience_years: experience,
-          sites: activeSites, market,
+          query,
+          skills: skills
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          experience_years: experience,
+          sites: activeSites,
+          broadening_mode: broadening,
+          relevance_mode: relevance,
+          location,
+          remote_only: remoteOnly,
+          min_score: minScore / 100,
         }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { workflow_id } = await res.json();
-
-      const ws = new WebSocket(`ws://localhost:8000/ws/execution/${workflow_id}`);
-
-      ws.onmessage = (e) => {
-        const data: LogEntry = JSON.parse(e.data);
-        if (data.type === "log" && data.message) {
-          const msg = data.message;
-          setLogs(prev => [...prev, msg]);
-          if (msg.includes("[Planner]"))   { setPipStep("planner","done");    setPipStep("browser","active"); }
-          if (msg.includes("[Browser]"))     setPipStep("browser","active");
-          if (msg.includes("[Extractor]")) { setPipStep("browser","done");    setPipStep("extractor","active"); }
-          if (msg.includes("[Ranker]"))    { setPipStep("extractor","done");  setPipStep("ranker","active"); }
-          if (msg.includes("[Summary]"))   { setPipStep("ranker","done");     setPipStep("summary","active"); }
-        }
-        if (data.type === "complete") {
-          PIPELINE_STEPS.forEach(s => setPipStep(s.key, "done"));
-          setStatus(data.status === "done" ? "done" : "error");
-          if (data.result) {
-            setJobs(data.result.jobs || []);
-            setReport(data.result.report || "");
-          }
-          ws.close();
-        }
-      };
-
-      ws.onerror = () => pollForResults(workflow_id);
-
-    } catch (err) {
-      setStatus("error");
-      setLogs(prev => [...prev, `Error: ${String(err)}`]);
+      attach(response.workflow_id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Search failed");
+    } finally {
+      setBusy(false);
     }
   }
-
-  async function pollForResults(wid: string) {
-    const iv = setInterval(async () => {
-      try {
-        const r = await fetch(`/api/job-results/${wid}`);
-        const d = await r.json();
-        if (d.logs) setLogs(d.logs);
-        if (d.status === "done") {
-          clearInterval(iv); setStatus("done");
-          if (d.result) { setJobs(d.result.jobs || []); setReport(d.result.report || ""); }
-        }
-        if (d.status === "error") { clearInterval(iv); setStatus("error"); }
-      } catch { clearInterval(iv); }
-    }, 1500);
+  async function approve(proposal: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await api<{ workflow_id: string }>(
+        `/job-results/${workflowId}/review`,
+        { method: "POST", body: JSON.stringify({ queries: [proposal] }) },
+      );
+      attach(response.workflow_id);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not start broader search",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
-
-  const scoreColor = (s: number) =>
-    s >= 0.65 ? "tag-matched" :
-    s >= 0.35 ? "bg-[var(--amber-soft)] text-[var(--amber)]" :
-    "tag";
-
-  const scoreBarGrad = (s: number) =>
-    s >= 0.65 ? "score-high" :
-    s >= 0.35 ? "score-medium" :
-    "score-low";
+  async function loadHistory() {
+    try {
+      setHistory(await api<History[]>("/search-history"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load history");
+    }
+  }
+  const result = run?.result;
+  const sorted = [...(result?.jobs || [])].sort((a, b) =>
+    sortBy === "score" ? b.score - a.score : a.company.localeCompare(b.company),
+  );
+  const missing = Object.entries(
+    (result?.jobs || []).reduce<Record<string, number>>((counts, job) => {
+      for (const skill of job.missing_skills || [])
+        counts[skill] = (counts[skill] || 0) + 1;
+      return counts;
+    }, {}),
+  )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
 
   return (
-    <main className="min-h-screen py-8 px-4">
-      <div className="max-w-3xl mx-auto space-y-6 stagger">
-
-        {/* Hero */}
-        <div className="glass rounded-2xl p-8 relative overflow-hidden animate-border-glow">
-          <div className="absolute top-0 right-0 w-64 h-64 rounded-full blur-3xl pointer-events-none"
-               style={{ background: "var(--accent-soft)" }} />
-          <div className="relative">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-xl font-bold shadow-lg shadow-indigo-500/30">
-                  U
-                </div>
-                <div>
-                  <h1 className="text-2xl font-bold tracking-tight" style={{ color: "var(--text)" }}>
-                    Up<span style={{ color: "var(--accent)" }}>Hired</span>
-                  </h1>
-                  <p className="text-sm mt-0.5" style={{ color: "var(--text-muted)" }}>
-                    AI-powered job search across 6 platforms
-                  </p>
-                </div>
-              </div>
-              {!isLoggedIn && (
-                <button onClick={() => router.push("/auth")} className="btn-primary text-sm px-5 py-2 rounded-xl">
-                  Sign in
-                </button>
-              )}
-            </div>
-
-            {/* Stats */}
-            <div className="grid grid-cols-4 gap-3">
-              {[
-                { n: "6",                    l: "Job sites" },
-                { n: String(jobs.length || "—"), l: "Jobs found" },
-                { n: "5",                    l: "AI agents" },
-                { n: "∞",                    l: "Queries" },
-              ].map(({ n, l }) => (
-                <div key={l} className="rounded-xl p-3" style={{ background: "var(--bg-input)", border: "1px solid var(--border)" }}>
-                  <div className="text-xl font-bold" style={{ color: "var(--text)" }}>{n}</div>
-                  <div className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>{l}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Search Form */}
-        <div className="glass rounded-2xl p-6 space-y-5">
-          <div className="flex items-center gap-2 mb-1">
-            <div className="w-1.5 h-1.5 rounded-full animate-pulse-ring" style={{ background: "var(--accent)" }} />
-            <p className="text-xs font-medium uppercase tracking-widest" style={{ color: "var(--text-muted)" }}>Search</p>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium mb-2" style={{ color: "var(--text-secondary)" }}>
-              What role are you looking for?
-            </label>
-            <input
-              className="input w-full h-12 px-4 rounded-xl text-sm"
-              placeholder="e.g. Software Engineer, Data Scientist, DevOps..."
-              value={query} onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && startSearch()}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium mb-2" style={{ color: "var(--text-secondary)" }}>
-                Your skills
-              </label>
-              <input
-                className="input w-full h-10 px-3 rounded-xl text-sm"
-                placeholder="Type and press Enter"
-                value={skillInput}
-                onChange={e => setSkillInput(e.target.value)}
-                onKeyDown={addSkill}
-              />
-              <div className="flex flex-wrap gap-1.5 mt-2 min-h-7">
-                {skills.map(s => (
-                  <span key={s}
-                    onClick={() => removeSkill(s)}
-                    className="tag-skill inline-flex items-center gap-1 cursor-pointer hover:opacity-80 transition"
-                    style={{ fontSize: 11, padding: "3px 10px", borderRadius: 9999 }}>
-                    {s} <span style={{ opacity: 0.5 }}>&times;</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-sm font-medium mb-2" style={{ color: "var(--text-secondary)" }}>
-                  Experience
-                </label>
-                <div className="flex items-center gap-2">
-                  <input type="range" min={0} max={20} value={experience}
-                    onChange={e => setExperience(Number(e.target.value))}
-                    className="flex-1 accent-indigo-500 h-1" />
-                  <span className="text-sm font-mono px-2 py-1 rounded-lg min-w-[3rem] text-center"
-                    style={{ color: "var(--text)", background: "var(--bg-input)", border: "1px solid var(--border)" }}>
-                    {experience}y
-                  </span>
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium mb-2" style={{ color: "var(--text-secondary)" }}>Market</label>
-                <select value={market} onChange={e => setMarket(e.target.value)}
-                  className="select w-full h-10 px-3 rounded-xl text-sm">
-                  <option value="global">Global / Remote</option>
-                  <option value="india">India (+ Naukri)</option>
-                  <option value="us">United States</option>
-                  <option value="uk">United Kingdom</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium mb-2.5" style={{ color: "var(--text-secondary)" }}>Platforms</label>
-            <div className="grid grid-cols-3 gap-2">
-              {SITES.map(site => (
-                <button key={site.id} onClick={() => toggleSite(site.id)}
-                  className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm transition-all duration-200"
-                  style={{
-                    border: activeSites.includes(site.id) ? "1px solid var(--accent)" : "1px solid var(--border)",
-                    background: activeSites.includes(site.id) ? "var(--accent-soft)" : "var(--bg-input)",
-                    color: activeSites.includes(site.id) ? "var(--accent)" : "var(--text-muted)",
-                  }}>
-                  <span className="w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold text-white"
-                    style={{ background: site.color }}>
-                    {site.icon}
-                  </span>
-                  {site.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <button onClick={startSearch} disabled={status === "running" || !query.trim()}
-            className="btn-primary w-full h-12 rounded-xl text-sm flex items-center justify-center gap-2.5">
-            {status === "running" ? (
-              <>
-                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                Searching across platforms...
-              </>
-            ) : (
-              <>
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-                </svg>
-                Find my next role
-              </>
-            )}
+    <main className="max-w-5xl mx-auto px-4 py-10 space-y-6">
+      <header className="glass rounded-2xl p-6 sm:p-8">
+        <p
+          className="text-xs uppercase tracking-widest"
+          style={{ color: "var(--accent)" }}
+        >
+          Search with intent. Apply with confidence.
+        </p>
+        <h1 className="text-3xl sm:text-4xl font-bold mt-3">
+          Find a role that fits you.
+        </h1>
+        <p
+          className="mt-3 text-sm max-w-2xl"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          Search six sources, understand why a job matches, and keep your next
+          steps in one workspace.
+        </p>
+        <div className="flex gap-3 mt-5">
+          <Link
+            href="/applications"
+            className="btn-primary px-4 py-2 rounded-xl text-sm"
+          >
+            Your workspace →
+          </Link>
+          <button
+            onClick={loadHistory}
+            className="btn-ghost px-4 py-2 rounded-xl text-sm"
+          >
+            Recent searches
           </button>
         </div>
-
-        {/* Pipeline */}
-        {status !== "idle" && (
-          <div className="glass rounded-2xl p-6 space-y-4 animate-fade-in-up">
-            <p className="text-xs font-medium uppercase tracking-widest" style={{ color: "var(--text-muted)" }}>Pipeline</p>
-            <div className="flex items-center gap-0">
-              {PIPELINE_STEPS.map((step, i) => {
-                const state = pipelineSteps[step.key] || "idle";
-                const cls = state === "done" ? "pipe-done" : state === "active" ? "pipe-active animate-pulse" : "pipe-idle";
-                return (
-                  <div key={step.key} className="flex-1 flex flex-col items-center gap-2 relative">
-                    {i < PIPELINE_STEPS.length - 1 && (
-                      <div className={`absolute top-3 left-[calc(50%+12px)] w-[calc(100%-24px)] h-px transition-colors duration-500 ${
-                        state === "done" ? "pipe-line-done" : "pipe-line-idle"
-                      }`} />
-                    )}
-                    <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs z-10 transition-all duration-300 border ${cls}`}>
-                      {state === "done" ? "✓" : step.icon}
-                    </div>
-                    <span className={`text-[10px] font-medium transition-colors ${
-                      state === "done" ? "pipe-done" : state === "active" ? "pipe-active" : ""
-                    }`} style={state === "idle" ? { color: "var(--text-muted)" } : {}}>
-                      {step.label}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {logs.length > 0 && (
-              <div className="log-terminal rounded-xl p-3 font-mono text-xs max-h-48 overflow-y-auto space-y-0.5">
-                {logs.map((log, i) => (
-                  <div key={i} className={`flex gap-2 ${
-                    log.includes("✗") || log.includes("Error") || log.includes("crashed") ? "log-err" :
-                    log.includes("✓") || log.includes("complete") ? "log-ok" : "log-info"
-                  }`}>
-                    <span className="shrink-0 text-[10px] pt-px" style={{ color: "var(--border-strong)" }}>
-                      {new Date().toLocaleTimeString("en",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}
-                    </span>
-                    <span>{log}</span>
-                  </div>
-                ))}
-                <div ref={logEndRef} />
-              </div>
+      </header>
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl p-4 text-sm"
+          style={{ background: "var(--red-soft)", color: "var(--red)" }}
+        >
+          {error}
+          {error.includes("sign in") && (
+            <>
+              {" "}
+              <Link href="/auth" className="underline">
+                Sign in
+              </Link>
+            </>
+          )}
+        </p>
+      )}
+      {history && (
+        <section className="glass rounded-2xl p-5 space-y-3">
+          <div className="flex justify-between">
+            <h2 className="font-semibold">Recent searches</h2>
+            <button
+              onClick={() => setHistory(null)}
+              aria-label="Close recent searches"
+            >
+              ×
+            </button>
+          </div>
+          {history.length === 0 && (
+            <p className="text-sm">Your completed searches will appear here.</p>
+          )}
+          {history.map((item) => (
+            <button
+              disabled={running}
+              onClick={() => attach(item.id)}
+              className="w-full text-left rounded-xl p-3 flex justify-between gap-3 hover:bg-[var(--bg-input)]"
+              key={item.id}
+            >
+              <span className="text-sm">
+                {item.query}
+                <span
+                  className="block text-xs"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {new Date(item.created_at + "Z").toLocaleString()}
+                </span>
+              </span>
+              <span className="text-xs">
+                {item.status} · {item.count} results
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
+      <form onSubmit={search} className="glass rounded-2xl p-6 space-y-5">
+        <button
+          type="button"
+          className="btn-ghost px-3 py-2 rounded-xl text-xs"
+          onClick={async () => {
+            try {
+              const profile = await api<{
+                skills: string[];
+                experience_years: number;
+              }>("/profile/me");
+              setSkills((profile.skills || []).join(", "));
+              setExperience(profile.experience_years || 0);
+            } catch (e) {
+              setError(
+                e instanceof Error ? e.message : "Could not load profile",
+              );
+            }
+          }}
+        >
+          Use skills and experience from my profile
+        </button>
+        <label className="block text-sm space-y-2">
+          Role title
+          <input
+            required
+            minLength={2}
+            maxLength={200}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="e.g. Python backend developer"
+            className={field}
+          />
+        </label>
+        <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+          Use a role title here. Put location in its own field for more precise
+          matching.
+        </p>
+        <div className="grid sm:grid-cols-2 gap-4">
+          <label className="block text-sm space-y-2">
+            Your skills, separated by commas
+            <input
+              value={skills}
+              onChange={(e) => setSkills(e.target.value)}
+              className={field}
+            />
+          </label>
+          <label className="block text-sm space-y-2">
+            Years of experience
+            <input
+              type="number"
+              min={0}
+              max={50}
+              value={experience}
+              onChange={(e) => setExperience(Number(e.target.value))}
+              className={field}
+            />
+          </label>
+        </div>
+        <fieldset>
+          <legend className="text-sm mb-2">Sources</legend>
+          <div className="flex flex-wrap gap-2">
+            {sites.map((site) => (
+              <button
+                type="button"
+                aria-pressed={activeSites.includes(site)}
+                key={site}
+                onClick={() =>
+                  setActiveSites((previous) =>
+                    previous.includes(site)
+                      ? previous.filter((s) => s !== site)
+                      : [...previous, site],
+                  )
+                }
+                className="px-3 py-2 rounded-xl text-xs border capitalize"
+                style={{
+                  borderColor: activeSites.includes(site)
+                    ? "var(--accent)"
+                    : "var(--border)",
+                  background: activeSites.includes(site)
+                    ? "var(--accent-soft)"
+                    : "transparent",
+                }}
+              >
+                {site === "ycombinator" ? "YC Jobs" : site}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <details
+          className="rounded-xl border p-4"
+          style={{ borderColor: "var(--border)" }}
+        >
+          <summary className="text-sm cursor-pointer">
+            Search controls · relevance, location, and broadening
+          </summary>
+          <div className="grid sm:grid-cols-2 gap-4 mt-4">
+            <label className="block text-xs space-y-2">
+              Relevance
+              <select
+                className={field}
+                value={relevance}
+                onChange={(e) => setRelevance(e.target.value)}
+              >
+                <option value="balanced">
+                  Balanced — partial role keyword coverage
+                </option>
+                <option value="strict">
+                  Strict — all role keywords required
+                </option>
+              </select>
+            </label>
+            <label className="block text-xs space-y-2">
+              When there are no relevant results
+              <select
+                className={field}
+                value={broadening}
+                onChange={(e) => setBroadening(e.target.value)}
+              >
+                <option value="review">Ask me before broadening</option>
+                <option value="auto">
+                  Automatically try role synonyms once
+                </option>
+                <option value="off">Keep the exact search only</option>
+              </select>
+            </label>
+            <label className="block text-xs space-y-2">
+              Required location text
+              <input
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                maxLength={100}
+                placeholder="e.g. Bengaluru (blank = any)"
+                className={field}
+              />
+            </label>
+            <label className="block text-xs space-y-2">
+              Minimum evidence score: {minScore}%
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={minScore}
+                onChange={(e) => setMinScore(Number(e.target.value))}
+                className="w-full mt-3"
+              />
+            </label>
+            <label className="text-sm flex gap-2 items-center">
+              <input
+                type="checkbox"
+                checked={remoteOnly}
+                onChange={(e) => setRemoteOnly(e.target.checked)}
+              />
+              Only listings marked remote
+            </label>
+          </div>
+          <p
+            className="text-xs mt-4"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Location filters require matching source text. Broadening never
+            removes these filters or changes your original ranking criteria.
+          </p>
+        </details>
+        <button
+          disabled={running || !activeSites.length || !query.trim()}
+          className="btn-primary w-full py-3 rounded-xl text-sm"
+        >
+          {running ? "Searching…" : "Find opportunities"}
+        </button>
+      </form>
+      {run && (
+        <section className="glass rounded-2xl p-5 space-y-3" aria-live="polite">
+          <div className="flex justify-between items-center">
+            <h2 className="font-semibold capitalize">
+              {run.status === "running"
+                ? `Searching · ${run.current_node || "starting"}`
+                : `Search ${run.status === "done" ? "complete" : run.status}`}
+            </h2>
+            {run.status === "running" && (
+              <button
+                className="btn-ghost text-sm px-3 py-2 rounded-lg"
+                onClick={async () => {
+                  try {
+                    await api(`/job-results/${workflowId}/cancel`, {
+                      method: "POST",
+                    });
+                  } catch (e) {
+                    setError(
+                      e instanceof Error ? e.message : "Could not cancel",
+                    );
+                  }
+                }}
+              >
+                Cancel search
+              </button>
             )}
           </div>
-        )}
-
-        {/* Results */}
-        {jobs.length > 0 && (
-          <div className="glass rounded-2xl p-6 animate-fade-in-up">
-            <div className="flex items-center justify-between mb-5">
-              <div className="flex items-center gap-3">
-                <p className="font-semibold" style={{ color: "var(--text)" }}>
-                  {jobs.length} job{jobs.length !== 1 ? "s" : ""}
-                </p>
-                <span className="text-xs" style={{ color: "var(--text-muted)" }}>found across platforms</span>
-              </div>
-              <div className="flex gap-1.5">
-                {(["score", "company"] as const).map(s => (
-                  <button key={s} onClick={() => setSortBy(s)}
-                    className="text-xs px-3 py-1.5 rounded-lg transition-all"
-                    style={{
-                      border: sortBy === s ? "1px solid var(--accent)" : "1px solid var(--border)",
-                      background: sortBy === s ? "var(--accent-soft)" : "transparent",
-                      color: sortBy === s ? "var(--accent)" : "var(--text-muted)",
-                    }}>
-                    {s === "score" ? "⭐ Best match" : "🏢 Company"}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              {sortedJobs.map((job, i) => {
-                const pct = Math.round((job.score || 0) * 100);
-
-                return (
-                  <div key={i}
-                    className="rounded-xl p-4 transition-all duration-200 group"
-                    style={{ border: "1px solid var(--border)", background: "var(--bg-card)" }}
-                    onMouseEnter={e => { e.currentTarget.style.background = "var(--bg-card-hover)"; e.currentTarget.style.borderColor = "var(--border-strong)"; }}
-                    onMouseLeave={e => { e.currentTarget.style.background = "var(--bg-card)"; e.currentTarget.style.borderColor = "var(--border)"; }}
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-medium text-sm leading-snug transition-colors"
-                          style={{ color: "var(--text)" }}>
-                          {job.title || "Untitled"}
-                        </h3>
-                        <p className="text-xs mt-1" style={{ color: "var(--text-muted)" }}>{job.company}</p>
-                      </div>
-                      <span className={`shrink-0 text-xs font-semibold px-3 py-1.5 rounded-full ${scoreColor(job.score || 0)}`}>
-                        {pct}%
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-3 mt-2.5 text-xs" style={{ color: "var(--text-muted)" }}>
-                      {job.location && <span>📍 {job.location}</span>}
-                      {job.salary   && <span>💰 {job.salary}</span>}
-                      {job.source   && (
-                        <span className="tag capitalize px-2 py-0.5">{job.source}</span>
-                      )}
-                    </div>
-
-                    {job.skills?.length > 0 && (
-                      <div className="flex flex-wrap gap-1 mt-3">
-                        {job.skills.slice(0, 8).map(s => (
-                          <span key={s}
-                            className={userSkillsLow.includes(s.toLowerCase()) ? "tag-matched" : "tag"}
-                            style={{ fontSize: 11, padding: "2px 8px", borderRadius: 9999 }}>
-                            {s}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="mt-3 h-1 rounded-full overflow-hidden" style={{ background: "var(--bg-input)" }}>
-                      <div className={`h-full rounded-full animate-score-bar ${scoreBarGrad(job.score || 0)}`}
-                        style={{ width: `${pct}%` }} />
-                    </div>
-
-                    <div className="flex items-center gap-2 mt-3">
-                      {job.url && (
-                        <a href={job.url} target="_blank" rel="noopener noreferrer"
-                          className="btn-primary text-xs px-4 py-1.5 rounded-lg inline-flex items-center gap-1.5">
-                          <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />
-                          </svg>
-                          Apply now
-                        </a>
-                      )}
-                      {job.url && (
-                        <a href={job.url} target="_blank" rel="noopener noreferrer"
-                          className="btn-ghost text-xs px-3 py-1.5 rounded-lg inline-flex items-center">
-                          View page ↗
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Skill Gap */}
-        {(matchedSkills.size > 0 || missingSkills.size > 0) && (
-          <div className="glass rounded-2xl p-6 animate-fade-in-up">
-            <p className="text-xs font-medium uppercase tracking-widest mb-4" style={{ color: "var(--text-muted)" }}>
-              Skill Analysis
+          {run.error && (
+            <p role="alert" className="text-sm" style={{ color: "var(--red)" }}>
+              {run.error}
             </p>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="rounded-xl p-4" style={{ background: "var(--green-soft)", border: "1px solid var(--green)" }}>
-                <p className="text-[10px] uppercase tracking-wider mb-3 font-semibold" style={{ color: "var(--green)" }}>
-                  You have ({matchedSkills.size})
+          )}
+          <details>
+            <summary className="text-xs cursor-pointer">
+              Execution log ({run.logs.length})
+            </summary>
+            <ol className="mt-3 text-xs font-mono max-h-48 overflow-auto space-y-1">
+              {run.logs.map((log, index) => (
+                <li key={index}>{log}</li>
+              ))}
+            </ol>
+          </details>
+        </section>
+      )}
+      {result?.review_required && (
+        <section
+          className="rounded-2xl p-6 space-y-3 border"
+          style={{
+            background: "var(--amber-soft)",
+            borderColor: "var(--amber)",
+          }}
+        >
+          <h2 className="font-semibold">Your review is needed</h2>
+          <p className="text-sm">
+            No listings passed your filters. Approve a broader query to try
+            another search. We will still rank against your original role and
+            preserve your location preferences.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {result.proposed_queries.map((proposal) => (
+              <button
+                disabled={running}
+                key={proposal}
+                onClick={() => approve(proposal)}
+                className="btn-primary px-4 py-2 rounded-xl text-sm"
+              >
+                Approve “{proposal}”
+              </button>
+            ))}
+          </div>
+          <p className="text-xs">
+            You can also edit the form and start a new search, or leave these
+            suggestions unapproved.
+          </p>
+        </section>
+      )}
+      {result && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap justify-between gap-3 items-center">
+            <div>
+              <h2 className="text-xl font-semibold">
+                {sorted.length} relevant opportunities
+              </h2>
+              <p
+                className="text-xs mt-1"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {result.quality?.candidates || 0} candidates ·{" "}
+                {result.quality?.filtered || 0} filtered ·{" "}
+                {result.quality?.duplicates || 0} duplicates removed
+                {result.broadened ? " · Broadened search" : ""}
+              </p>
+            </div>
+            <select
+              aria-label="Sort results"
+              className="select px-3 py-2 rounded-xl text-sm"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+            >
+              <option value="score">Best evidence match</option>
+              <option value="company">Company name</option>
+            </select>
+          </div>
+          {result.warnings.length > 0 && (
+            <details
+              className="text-sm rounded-xl p-4"
+              style={{ background: "var(--amber-soft)" }}
+            >
+              <summary className="cursor-pointer">
+                Source warnings ({result.warnings.length})
+              </summary>
+              <ul className="mt-2 space-y-1">
+                {result.warnings.map((warning, i) => (
+                  <li key={i}>{warning}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {sorted.length === 0 && (
+            <p className="glass rounded-2xl p-8 text-center text-sm">
+              No listings met your criteria. Try a simpler role title or review
+              your filters.
+            </p>
+          )}
+          <div className="grid md:grid-cols-2 gap-4">
+            {sorted.map((job) => (
+              <article
+                key={job.url}
+                className="glass rounded-2xl p-5 space-y-3"
+              >
+                <div className="flex justify-between items-start gap-3">
+                  <div>
+                    <p
+                      className="text-xs uppercase tracking-wide"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      {job.company || "Company not listed"}
+                    </p>
+                    <h3 className="font-semibold text-lg mt-1">{job.title}</h3>
+                  </div>
+                  <span className="tag-matched rounded-lg px-2 py-1 text-sm whitespace-nowrap">
+                    {Math.round(job.score * 100)}%
+                  </span>
+                </div>
+                <p
+                  className="text-sm"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {job.location || "Location not listed"} · {job.source}
+                  {job.salary ? ` · ${job.salary}` : ""}
                 </p>
                 <div className="flex flex-wrap gap-1">
-                  {[...matchedSkills].slice(0, 10).map(s => (
-                    <span key={s} className="tag-matched" style={{ fontSize: 11, padding: "2px 8px", borderRadius: 9999 }}>
-                      {s}
+                  {job.skills.map((skill) => (
+                    <span
+                      key={skill}
+                      className="tag rounded-md px-2 py-1 text-xs"
+                    >
+                      {skill}
                     </span>
                   ))}
                 </div>
-              </div>
-              <div className="rounded-xl p-4" style={{ background: "var(--amber-soft)", border: "1px solid var(--amber)" }}>
-                <p className="text-[10px] uppercase tracking-wider mb-3 font-semibold" style={{ color: "var(--amber)" }}>
-                  Consider learning ({missingSkills.size})
-                </p>
-                <div className="flex flex-wrap gap-1">
-                  {[...missingSkills].slice(0, 10).map(s => (
-                    <span key={s} className="tag" style={{ fontSize: 11, padding: "2px 8px", borderRadius: 9999, background: "var(--amber-soft)", color: "var(--amber)", borderColor: "transparent" }}>
-                      {s}
-                    </span>
-                  ))}
+                <details>
+                  <summary
+                    className="text-xs cursor-pointer"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    Why this matches
+                  </summary>
+                  <ul className="text-xs space-y-1 mt-2">
+                    {job.match_reasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                  {job.missing_skills.length > 0 && (
+                    <p className="text-xs mt-2">
+                      Not in your skill list: {job.missing_skills.join(", ")}
+                    </p>
+                  )}
+                </details>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {safeJobUrl(job.url) && (
+                    <>
+                      <a
+                        href={job.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-primary text-xs px-3 py-2 rounded-lg"
+                      >
+                        View original listing ↗
+                      </a>
+                      <SaveJob job={job} />
+                    </>
+                  )}
                 </div>
-              </div>
-            </div>
+              </article>
+            ))}
           </div>
-        )}
-
-        {/* AI Report */}
-        {report && (
-          <div className="glass rounded-2xl p-6 animate-fade-in-up">
-            <p className="text-xs font-medium uppercase tracking-widest mb-4" style={{ color: "var(--text-muted)" }}>AI Analysis</p>
-            <div className="rounded-xl p-5 text-sm leading-relaxed whitespace-pre-wrap"
-              style={{ background: "var(--bg-input)", border: "1px solid var(--border)", color: "var(--text-secondary)" }}>
-              {report}
-            </div>
+        </section>
+      )}
+      {missing.length > 0 && (
+        <section className="glass rounded-2xl p-6">
+          <h2 className="font-semibold">Skills to explore</h2>
+          <p
+            className="text-xs mt-1 mb-4"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Listed requirements absent from your skill list, ordered by
+            frequency. These are not inferred requirements.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {missing.map(([skill, count]) => (
+              <span className="tag rounded-lg px-3 py-2 text-xs" key={skill}>
+                {skill} · {count} listing{count === 1 ? "" : "s"}
+              </span>
+            ))}
           </div>
-        )}
-      </div>
+        </section>
+      )}
+      {result?.report && (
+        <section className="glass rounded-2xl p-6">
+          <h2 className="font-semibold mb-3">Search summary</h2>
+          <p
+            className="whitespace-pre-wrap text-sm leading-relaxed"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {result.report}
+          </p>
+        </section>
+      )}
     </main>
   );
 }

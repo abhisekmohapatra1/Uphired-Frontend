@@ -1,84 +1,85 @@
-"use client";
-import { useState, useEffect } from "react";
+﻿"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useSyncExternalStore } from "react";
+
+function subscribe(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener("auth-change", callback);
+  window.addEventListener("theme-change", callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener("auth-change", callback);
+    window.removeEventListener("theme-change", callback);
+  };
+}
 
 export default function Nav() {
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [dark, setDark] = useState(true);
-
+  const router = useRouter();
+  const loggedIn = useSyncExternalStore(
+    subscribe,
+    () => !!localStorage.getItem("token"),
+    () => false,
+  );
+  const dark = useSyncExternalStore(
+    subscribe,
+    () => localStorage.getItem("theme") !== "light",
+    () => false,
+  );
   useEffect(() => {
-    setIsLoggedIn(!!localStorage.getItem("token"));
-    const saved = localStorage.getItem("theme");
-    const prefersDark = saved ? saved === "dark" : true;
-    setDark(prefersDark);
-    document.documentElement.classList.toggle("dark", prefersDark);
-  }, []);
-
-  function toggleTheme() {
-    const next = !dark;
-    setDark(next);
-    document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem("theme", next ? "dark" : "light");
-  }
-
-  function handleSignOut() {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user_id");
-    window.location.href = "/";
-  }
-
+    document.documentElement.classList.toggle("dark", dark);
+  }, [dark]);
   return (
-    <nav className="sticky top-0 z-40 border-b transition-colors duration-300"
-      style={{ background: "var(--nav-bg)", borderColor: "var(--border)", backdropFilter: "blur(16px)" }}>
-      <div className="max-w-5xl mx-auto flex items-center justify-between h-14 px-5">
-        <a href="/" className="flex items-center gap-2.5 group">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white text-sm font-bold shadow-lg shadow-indigo-500/20 group-hover:shadow-indigo-500/40 transition-shadow">
-            U
-          </div>
-          <span className="text-sm font-semibold tracking-tight" style={{ color: "var(--text)" }}>
-            Up<span style={{ color: "var(--accent)" }}>Hired</span>
-          </span>
-        </a>
-
-        <div className="flex items-center gap-1">
-          <a href="/"
-            className="text-sm px-3.5 py-1.5 rounded-lg transition-all duration-200"
-            style={{ color: "var(--text-secondary)" }}
-            onMouseEnter={e => (e.currentTarget.style.color = "var(--text)")}
-            onMouseLeave={e => (e.currentTarget.style.color = "var(--text-secondary)")}
-          >
+    <nav
+      aria-label="Main navigation"
+      className="sticky top-0 z-40 border-b"
+      style={{
+        background: "var(--nav-bg)",
+        borderColor: "var(--border)",
+        backdropFilter: "blur(16px)",
+      }}
+    >
+      <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 min-h-16 px-4 py-3">
+        <Link href="/" className="font-bold text-lg">
+          Up<span style={{ color: "var(--accent)" }}>Hired</span>
+        </Link>
+        <div className="flex items-center gap-0 sm:gap-1 text-xs sm:text-sm whitespace-nowrap">
+          <Link href="/" className="px-3 py-2 rounded-lg">
             Search
-          </a>
-          <a href="/profile"
-            className="text-sm px-3.5 py-1.5 rounded-lg transition-all duration-200"
-            style={{ color: "var(--text-secondary)" }}
-            onMouseEnter={e => (e.currentTarget.style.color = "var(--text)")}
-            onMouseLeave={e => (e.currentTarget.style.color = "var(--text-secondary)")}
-          >
+          </Link>
+          <Link href="/applications" className="px-3 py-2 rounded-lg">
+            Workspace
+          </Link>
+          <Link href="/profile" className="px-3 py-2 rounded-lg">
             Profile
-          </a>
-
-          {/* Theme toggle */}
+          </Link>
           <button
-            onClick={toggleTheme}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-lg transition-all duration-200 ml-1"
-            style={{ background: "var(--bg-input)", border: "1px solid var(--border)", color: "var(--text-secondary)" }}
-            title={dark ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label={dark ? "Use light theme" : "Use dark theme"}
+            className="btn-ghost px-3 py-2 rounded-lg"
+            onClick={() => {
+              localStorage.setItem("theme", dark ? "light" : "dark");
+              window.dispatchEvent(new Event("theme-change"));
+            }}
           >
-            {dark ? "☀️" : "🌙"}
+            {dark ? "☀" : "☾"}
           </button>
-
-          {isLoggedIn ? (
+          {loggedIn ? (
             <button
-              onClick={handleSignOut}
-              className="text-sm ml-1 px-4 py-1.5 rounded-lg transition-all duration-200 btn-ghost"
+              className="btn-ghost px-3 py-2 rounded-lg"
+              onClick={() => {
+                localStorage.removeItem("token");
+                localStorage.removeItem("user_id");
+                localStorage.removeItem("active-search");
+                window.dispatchEvent(new Event("auth-change"));
+                router.replace("/auth");
+              }}
             >
               Sign out
             </button>
           ) : (
-            <a href="/auth"
-              className="text-sm ml-1 px-4 py-1.5 rounded-lg btn-primary">
+            <Link href="/auth" className="btn-primary px-3 py-2 rounded-lg">
               Sign in
-            </a>
+            </Link>
           )}
         </div>
       </div>

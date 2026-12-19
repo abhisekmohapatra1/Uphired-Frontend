@@ -1,150 +1,48 @@
-# Uphired-Frontend
+# UpHired frontend
 
-A modern Next.js frontend for Uphired - an AI-powered job hunting platform. Built with React, TypeScript, and Tailwind CSS, this application provides a seamless interface for job search, profile management, authentication, and real-time workflow tracking.
+A Next.js 16 / React 19 / TypeScript interface for a job-search and application-tracking service.
 
-## Table of Contents
+## Local setup
 
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Tech Stack](#tech-stack)
-- [Project Structure](#project-structure)
-- [Features](#features)
-- [Pages & Routes](#pages--routes)
-- [Components](#components)
-- [API Integration](#api-integration)
-- [State Management](#state-management)
-- [Authentication](#authentication)
-- [Real-time Updates](#real-time-updates)
-- [Styling](#styling)
-- [Configuration](#configuration)
-- [Installation & Setup](#installation--setup)
-- [Development](#development)
-- [Build & Production](#build--production)
-- [Type Checking](#type-checking)
-- [Linting](#linting)
-- [Environment Variables](#environment-variables)
-- [License](#license)
+Use Node.js 22 or later. Start the companion FastAPI backend on port 8000, then:
 
-## Overview
-
-Uphired-Frontend is the client-side application for the Uphired job hunting platform. It connects to the Uphired-Backend API to orchestrate AI-powered job searches, display ranked results, manage user profiles and resumes, and provide real-time visibility into multi-agent workflow execution.
-
-### Key Features
-
-- **Job Search Interface**: Intuitive form for searching jobs with filters (skills, experience, preferred sites, market)
-- **Real-time Workflow Tracking**: WebSocket integration for live progress updates during job searches
-- **User Authentication**: Secure login/register with JWT token management
-- **Profile Management**: Complete user profile with resume upload and parsing
-- **Results Visualization**: Clean display of ranked jobs with match scores, skills, and source links
-- **Responsive Design**: Mobile-first design with Tailwind CSS
-- **Type Safety**: Full TypeScript coverage
-- **Modern Next.js**: App Router architecture with server components
-
-## Architecture
-
-The frontend follows Next.js 15 App Router architecture with a clear separation of concerns.
-
-```text
-+-------------------------------------------------------------+
-¦                    Next.js App Router                      ¦
-¦                      (app/ directory)                      ¦
-+-------------------------------------------------------------¦
-¦  Layout (Root)  ¦  Pages: /, /auth, /profile, /results     ¦
-+-------------------------------------------------------------¦
-¦                    Reusable Components                     ¦
-¦                        (app/components)                    ¦
-+-------------------------------------------------------------¦
-¦                    Client-side Logic                      ¦
-¦  Hooks, API calls, WebSocket, LocalStorage, TypeScript    ¦
-+-------------------------------------------------------------¦
-¦                        Backend API                        ¦
-¦              (Uphired-Backend - FastAPI)                  ¦
-+-------------------------------------------------------------+
+```powershell
+npm ci
+Copy-Item .env.example .env.local
+npm run dev
 ```
 
-## Tech Stack
+Open `http://localhost:3000`, register an account, then search or add applications manually. Do not overwrite an existing environment file. `BACKEND_URL` defaults to `http://127.0.0.1:8000`; it is a server-side rewrite target and must be set before building for another backend. It is not a browser-exposed API key.
 
-| Category | Technology | Purpose |
-|---|---|---|
-| **Framework** | [Next.js 15](https://nextjs.org/) | React framework with App Router |
-| **Language** | [TypeScript](https://www.typescriptlang.org/) | Type safety and developer experience |
-| **Styling** | [Tailwind CSS v4](https://tailwindcss.com/) | Utility-first CSS framework |
-| **UI/UX** | [React 19](https://react.dev/) | Component-based UI library |
-| **State** | React Hooks (useState, useEffect) | Local component state management |
-| **HTTP Client** | Native Fetch API | API communication |
-| **WebSocket** | Native WebSocket API | Real-time workflow updates |
-| **Fonts** | [Geist](https://vercel.com/font) | Optimized font loading via next/font |
-| **Linting** | [ESLint](https://eslint.org/) | Code quality and consistency |
-| **Build Tool** | [Turbopack](https://turbo.build/pack) | Fast development and build tooling |
+The frontend proxies `/api/*` to FastAPI. Search progress uses authenticated polling, so there is no hard-coded WebSocket host and no special WebSocket proxy requirement. Fonts use a local system stack; builds do not fetch Google Fonts.
 
-## Project Structure
+## Routes
 
-```text
-Uphired-Frontend/
-+-- app/                      # Next.js App Router directory
-¦   +-- components/           # Reusable React components
-¦   ¦   +-- JobSearchForm.tsx # Job search input form
-¦   ¦   +-- JobResults.tsx    # Job results display component
-¦   ¦   +-- WorkflowStatus.tsx # Real-time workflow progress
-¦   +-- auth/                 # Authentication page
-¦   ¦   +-- page.tsx          # Login/Register page
-¦   +-- profile/              # User profile page
-¦   ¦   +-- page.tsx          # Profile management and resume upload
-¦   +-- Nav.tsx               # Navigation bar component
-¦   +-- globals.css           # Global styles and Tailwind directives
-¦   +-- layout.tsx            # Root layout with metadata
-¦   +-- page.tsx              # Home page
-¦   +-- results/              # Results page
-¦       +-- page.tsx          # Job search results page
-+-- public/                   # Static assets
-¦   +-- globe.svg
-¦   +-- next.svg
-¦   +-- vercel.svg
-¦   +-- window.svg
-+-- .gitignore                # Git ignore rules
-+-- eslint.config.mjs         # ESLint configuration
-+-- next-env.d.ts             # Next.js TypeScript declarations
-+-- next.config.ts            # Next.js configuration
-+-- package.json              # Dependencies and scripts
-+-- package-lock.json         # Locked dependency versions
-+-- postcss.config.mjs        # PostCSS configuration
-+-- README.md                 # Project documentation
-+-- tsconfig.json             # TypeScript configuration
-+-- tsconfig.tsbuildinfo      # TypeScript build cache
+| Route | Features |
+| --- | --- |
+| `/` | Role/skill search, source selection, strict/balanced relevance, location/remote filters, minimum score, broadening controls, progress/cancellation, search history, explanations, skill gaps, save job |
+| `/applications` | Manual entry, stage updates, notes, follow-up dates, activity, counts, filters, pagination, CSV export |
+| `/profile` | Manual profile, private PDF upload and download, optional AI parsing, and skills and experience editing |
+| `/auth` | Register/sign in |
+| `/login` | Redirect to `/auth` |
+
+A search with no relevant results can propose broader queries for human review. Clicking **Approve** starts a new run with the proposed query while retaining the original ranking intent and filters. Automatic and disabled modes are also available. Results describe observed evidence rather than presenting match scores as hiring probabilities.
+
+## Checks
+
+```powershell
+npm run lint
+npx tsc --noEmit
+npm run build
+npm run start
 ```
 
-## Features
+For the browser smoke test, follow `../Uphired-Backend/README.md`. It uses a fixture server and does not scrape live jobs or use paid model APIs.
 
-### 1. Job Search
-- Search for jobs by query, skills, experience level
-- Filter by preferred job sites (LinkedIn, Indeed, RemoteOK, Naukri, Wellfound, YCombinator)
-- Choose market scope (Global/India)
-- Async search with real-time progress tracking
+## Implementation notes
 
-### 2. Real-time Workflow Monitoring
-- Live WebSocket connection to backend
-- Step-by-step workflow progress (Planner ? Browser ? Extractor ? Ranker ? Summary)
-- Execution log streaming
-- Error visibility
-- Auto-reconnection handling
+`app/lib/api.ts` centralizes authenticated JSON requests and downloads. `SaveJob` connects results to the tracker. The tracker API uses version checks; a stale edit remains visible and asks the user to refresh rather than silently overwriting it. Navigation responds to sign-in/sign-out, and the UI supports both themes, keyboard focus, reduced motion, and narrow screens.
 
-### 3. User Management
-- Registration with email/password
-- JWT-based authentication
-- Persistent login via localStorage
-- Automatic logout on token expiration
+Search results and applications are stored by the backend. Only the bearer token, theme preference, and active search identifier live in localStorage. LocalStorage tokens are appropriate for this portfolio prototype, but require a deliberate review before a public deployment. No mail reminders, automatic applications, password resets, or offline service worker are implemented.
 
-### 4. Profile & Resume Management
-- Complete profile form (personal info, contact, links)
-- Skills management
-- Work history, education, certifications tracking
-- Resume PDF upload
-- Automatic resume parsing to populate profile fields
-- Resume download/view
-
-### 5. Job Results
-- Ranked job listings with match scores (0-1)
-- Display of skills, company, location, salary, source
-- Direct links to original job postings
-- Deduplication and relevance-based ordering
-- Empty state handling
+Use the backend README for scoring details, API contracts, single-worker limitations, and source reliability constraints.
