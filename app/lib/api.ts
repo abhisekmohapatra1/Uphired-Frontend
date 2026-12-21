@@ -1,3 +1,12 @@
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export async function api<T>(
   path: string,
   options: RequestInit = {},
@@ -9,36 +18,43 @@ export async function api<T>(
     headers.set("Content-Type", "application/json");
   const response = await fetch(`/api${path}`, { ...options, headers });
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && localStorage.getItem("token") === token) {
       localStorage.removeItem("token");
       window.dispatchEvent(new Event("auth-change"));
     }
     const body = await response.json().catch(() => ({}));
-    const detail =
-      typeof body.detail === "string"
-        ? body.detail
-        : "Please check the entered values.";
-    throw new Error(
+    throw new ApiError(
+      response.status,
       response.status === 401
         ? "Please sign in to continue."
-        : detail || `Request failed (${response.status})`,
+        : response.status >= 500
+          ? "The server could not complete the request. Please try again."
+          : typeof body.detail === "string"
+            ? body.detail
+            : "Please check the entered values.",
     );
   }
   if (response.status === 204) return undefined as T;
   return response.json();
 }
 
-export async function download(path: string, filename: string) {
+export async function fetchFile(path: string, signal?: AbortSignal) {
   const response = await fetch(`/api${path}`, {
+    signal,
     headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` },
   });
   if (!response.ok)
-    throw new Error(
+    throw new ApiError(
+      response.status,
       response.status === 401
         ? "Please sign in to continue."
-        : "Download failed. Please try again.",
+        : "Could not open the file. Please try again.",
     );
-  const url = URL.createObjectURL(await response.blob());
+  return response.blob();
+}
+
+export async function download(path: string, filename: string) {
+  const url = URL.createObjectURL(await fetchFile(path));
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;

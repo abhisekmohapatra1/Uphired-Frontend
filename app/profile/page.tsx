@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { api, download } from "../lib/api";
+import { api, download, fetchFile } from "../lib/api";
 
 interface WorkHistory {
   company: string;
@@ -29,7 +29,8 @@ interface Profile {
   summary: string;
   work_history: WorkHistory[];
   education: Education[];
-  resume_path: string;
+  resume_path: string | null;
+  has_resume: boolean;
 }
 
 export default function ProfilePage() {
@@ -37,10 +38,18 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [parseWithAi, setParseWithAi] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const previewRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => previewRequest.current?.abort(), []);
+  useEffect(() => {
+    if (previewUrl) return () => URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   const getToken = () => localStorage.getItem("token") || "";
   const getHeaders = () => ({ Authorization: `Bearer ${getToken()}` });
@@ -104,11 +113,15 @@ export default function ProfilePage() {
     form.append("file", file);
     form.append("parse_with_ai", String(parseWithAi));
     try {
-      const result = await api<{ message: string }>("/profile/upload-resume", {
-        method: "POST",
-        body: form,
-      });
-      await fetchProfile();
+      const result = await api<{ message: string; saved_profile: Profile }>(
+        "/profile/upload-resume",
+        {
+          method: "POST",
+          body: form,
+        },
+      );
+      setPreviewUrl("");
+      setProfile(result.saved_profile);
       showToast(result.message);
     } catch (e) {
       showToast(
@@ -116,6 +129,25 @@ export default function ProfilePage() {
       );
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function togglePreview() {
+    if (previewUrl) {
+      setPreviewUrl("");
+      return;
+    }
+    const request = new AbortController();
+    previewRequest.current = request;
+    setPreviewLoading(true);
+    try {
+      const pdf = await fetchFile("/profile/resume", request.signal);
+      if (!request.signal.aborted) setPreviewUrl(URL.createObjectURL(pdf));
+    } catch (e) {
+      if (!request.signal.aborted)
+        showToast(e instanceof Error ? e.message : "Preview failed");
+    } finally {
+      if (!request.signal.aborted) setPreviewLoading(false);
     }
   }
 
@@ -235,8 +267,8 @@ export default function ProfilePage() {
             Resume
           </p>
 
-          {profile?.resume_path ? (
-            <div className="flex items-center justify-between">
+          {profile?.has_resume ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-4">
                 <div
                   className="w-12 h-12 rounded-xl flex items-center justify-center text-xl"
@@ -264,6 +296,18 @@ export default function ProfilePage() {
                 </div>
               </div>
               <button
+                onClick={togglePreview}
+                disabled={previewLoading || uploading}
+                aria-expanded={Boolean(previewUrl)}
+                className="btn-ghost text-xs px-3 py-2 rounded-xl"
+              >
+                {previewLoading
+                  ? "Loading PDF…"
+                  : previewUrl
+                    ? "Hide preview"
+                    : "Preview PDF"}
+              </button>
+              <button
                 onClick={async () => {
                   try {
                     await download("/profile/resume", "resume.pdf");
@@ -278,7 +322,7 @@ export default function ProfilePage() {
                 Download PDF
               </button>
               <button
-                disabled={uploading}
+                disabled={uploading || previewLoading}
                 onClick={() => fileRef.current?.click()}
                 className="text-xs px-4 py-2 rounded-xl"
                 style={{
@@ -317,6 +361,19 @@ export default function ProfilePage() {
             </button>
           )}
 
+          {profile?.resume_path && !profile.has_resume && (
+            <p className="mt-3 text-sm">
+              The previous resume file is missing. Upload it again to restore
+              it.
+            </p>
+          )}
+          {previewUrl && (
+            <iframe
+              title="Resume PDF preview"
+              src={previewUrl}
+              className="mt-4 h-[65vh] w-full rounded-xl border border-[var(--border)]"
+            />
+          )}
           <label className="mt-4 flex items-start gap-2 text-sm">
             <input
               type="checkbox"

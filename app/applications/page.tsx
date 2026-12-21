@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, download } from "../lib/api";
+import { api, ApiError, download } from "../lib/api";
 
 const stages = [
   "saved",
@@ -30,6 +30,7 @@ type Summary = {
   follow_ups_due: number;
 };
 type Activity = { id: number; message: string; created_at: string };
+const stageColors: Record<Stage, string> = { saved: "var(--text-secondary)", applied: "var(--accent)", interview: "var(--amber)", offer: "var(--green)", rejected: "var(--red)", withdrawn: "var(--text-secondary)" };
 const fieldClass = "input w-full px-3 py-2.5 rounded-xl text-sm";
 
 function ApplicationCard({
@@ -103,6 +104,7 @@ function ApplicationCard({
             {item.company}
           </p>
           <h2 className="font-semibold text-lg mt-1">{item.title}</h2>
+          <span className="inline-flex rounded-full border px-2.5 py-1 text-xs capitalize mt-2" style={{ color: stageColors[item.status], borderColor: "var(--border)" }}>{item.status}</span>
           <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
             {item.location || "Location not listed"}
           </p>
@@ -176,6 +178,7 @@ function ApplicationCard({
           Remove
         </button>
       </div>
+      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Updated {new Date(item.updated_at.endsWith("Z") ? item.updated_at : item.updated_at + "Z").toLocaleDateString()}</p>
       {confirmDelete && (
         <div
           className="rounded-xl p-3 text-sm space-y-2"
@@ -224,6 +227,7 @@ export default function ApplicationsPage() {
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const refresh = () => setRevision((n) => n + 1);
@@ -233,6 +237,7 @@ export default function ApplicationsPage() {
     const timer = setTimeout(async () => {
       setLoading(true);
       setError("");
+      setNeedsSignIn(false);
       try {
         const params = new URLSearchParams({
           q: query,
@@ -254,10 +259,12 @@ export default function ApplicationsPage() {
           if (page > 0 && result.items.length === 0) setPage((p) => p - 1);
         }
       } catch (e) {
-        if (!cancelled)
+        if (!cancelled) {
+          setNeedsSignIn(e instanceof ApiError && e.status === 401);
           setError(
             e instanceof Error ? e.message : "Could not load applications",
           );
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -276,7 +283,7 @@ export default function ApplicationsPage() {
     try {
       await api("/applications", {
         method: "POST",
-        body: JSON.stringify(Object.fromEntries(form)),
+        body: JSON.stringify({ ...Object.fromEntries(form), follow_up: form.get("follow_up") || null }),
       });
       setAdding(false);
       setPage(0);
@@ -312,7 +319,7 @@ export default function ApplicationsPage() {
             onClick={async () => {
               try {
                 await download(
-                  "/applications/export",
+                  `/applications/export?${new URLSearchParams({ q: query, overdue: String(overdue), ...(stage ? { status: stage } : {}) })}`,
                   "uphired-applications.csv",
                 );
               } catch (e) {
@@ -331,6 +338,7 @@ export default function ApplicationsPage() {
           </button>
         </div>
       </header>
+      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Export CSV downloads every application matching your filters, ready to open in Excel or Google Sheets. Update the stage after applying on the employer website.</p>
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
@@ -355,12 +363,15 @@ export default function ApplicationsPage() {
           style={{ background: "var(--red-soft)", color: "var(--red)" }}
         >
           {error}{" "}
-          <Link href="/auth" className="underline">
-            Sign in
-          </Link>
-          <button onClick={refresh} className="ml-4 underline">
-            Refresh
-          </button>
+          {needsSignIn ? (
+            <Link href="/auth" className="underline">
+              Sign in
+            </Link>
+          ) : (
+            <button onClick={refresh} className="ml-4 underline">
+              Retry
+            </button>
+          )}
         </div>
       )}
       {adding && (
@@ -389,6 +400,13 @@ export default function ApplicationsPage() {
               </label>
             ))}
           </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <label className="text-xs space-y-1">Initial stage
+              <select name="status" defaultValue="applied" className={fieldClass}>{stages.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>
+            </label>
+            <label className="text-xs space-y-1">Follow-up date<input type="date" name="follow_up" className={fieldClass} /></label>
+          </div>
+          <label className="block text-xs space-y-1">Private notes<textarea name="notes" maxLength={10000} rows={3} className={fieldClass} placeholder="Contact details, application reference, or next steps" /></label>
           <button
             className="btn-primary px-4 py-2 rounded-xl text-sm"
             disabled={busy}

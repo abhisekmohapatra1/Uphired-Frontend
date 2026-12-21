@@ -9,6 +9,7 @@ type Job = {
   company: string;
   score: number;
   url: string;
+  posted_at?: string;
   skills: string[];
   matched_skills: string[];
   missing_skills: string[];
@@ -16,6 +17,12 @@ type Job = {
   location: string;
   salary: string;
   source: string;
+  description?: string;
+  experience_min?: number | null;
+  experience_max?: number | null;
+  experience_evidence?: string;
+  experience_status?: string;
+  details_status?: string;
 };
 type Result = {
   jobs: Job[];
@@ -24,7 +31,12 @@ type Result = {
   proposed_queries: string[];
   broadened: boolean;
   warnings: string[];
-  quality: { candidates?: number; filtered?: number; duplicates?: number };
+  quality: {
+    candidates?: number;
+    filtered?: number;
+    duplicates?: number;
+    excluded?: Record<string, number>;
+  };
 };
 type Run = {
   status: "running" | "done" | "error" | "cancelled";
@@ -69,7 +81,8 @@ export default function Home() {
   const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [sortBy, setSortBy] = useState("score");
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [sortBy, setSortBy] = useState("recent");
   const [history, setHistory] = useState<History[] | null>(null);
   const running = busy || run?.status === "running";
 
@@ -158,13 +171,13 @@ export default function Home() {
       setBusy(false);
     }
   }
-  async function approve(proposal: string) {
+  async function approve(queries: string[]) {
     setBusy(true);
     setError("");
     try {
       const response = await api<{ workflow_id: string }>(
         `/job-results/${workflowId}/review`,
-        { method: "POST", body: JSON.stringify({ queries: [proposal] }) },
+        { method: "POST", body: JSON.stringify({ queries }) },
       );
       attach(response.workflow_id);
     } catch (e) {
@@ -183,9 +196,18 @@ export default function Home() {
     }
   }
   const result = run?.result;
-  const sorted = [...(result?.jobs || [])].sort((a, b) =>
-    sortBy === "score" ? b.score - a.score : a.company.localeCompare(b.company),
-  );
+  const sorted = (result?.jobs || [])
+    .filter(
+      (job) => !verifiedOnly || job.experience_status === "meets_requirement",
+    )
+    .slice()
+    .sort((a, b) =>
+      sortBy === "recent"
+        ? (Date.parse(b.posted_at || "") || 0) - (Date.parse(a.posted_at || "") || 0) || b.score - a.score
+        : sortBy === "score"
+        ? b.score - a.score
+        : a.company.localeCompare(b.company),
+    );
   const missing = Object.entries(
     (result?.jobs || []).reduce<Record<string, number>>((counts, job) => {
       for (const skill of job.missing_skills || [])
@@ -198,14 +220,14 @@ export default function Home() {
 
   return (
     <main className="max-w-5xl mx-auto px-4 py-10 space-y-6">
-      <header className="glass rounded-2xl p-6 sm:p-8">
+      <header className="search-hero rounded-3xl p-6 sm:p-10">
         <p
           className="text-xs uppercase tracking-widest"
           style={{ color: "var(--accent)" }}
         >
-          Search with intent. Apply with confidence.
+          YOUR NEXT CHAPTER
         </p>
-        <h1 className="text-3xl sm:text-4xl font-bold mt-3">
+        <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mt-4 max-w-xl leading-tight">
           Find a role that fits you.
         </h1>
         <p
@@ -248,7 +270,7 @@ export default function Home() {
         </p>
       )}
       {history && (
-        <section className="glass rounded-2xl p-5 space-y-3">
+        <section className="glass job-card rounded-2xl p-5 sm:p-6 space-y-4">
           <div className="flex justify-between">
             <h2 className="font-semibold">Recent searches</h2>
             <button
@@ -284,7 +306,23 @@ export default function Home() {
           ))}
         </section>
       )}
-      <form onSubmit={search} className="glass rounded-2xl p-6 space-y-5">
+      <form
+        onSubmit={search}
+        className="glass rounded-2xl p-6 sm:p-8 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs uppercase tracking-widest text-[var(--accent)]">
+              Build your shortlist
+            </p>
+            <h2 className="text-xl font-semibold mt-1">
+              What comes next for you?
+            </h2>
+          </div>
+          <span className="tag rounded-full px-3 py-1 text-xs">
+            Search across {activeSites.length} sources
+          </span>
+        </div>
         <button
           type="button"
           className="btn-ghost px-3 py-2 rounded-xl text-xs"
@@ -342,6 +380,10 @@ export default function Home() {
             />
           </label>
         </div>
+        <p className="text-xs text-[var(--text-secondary)]">
+          Jobs with a stated minimum above your experience are excluded.
+          Listings with missing requirements are marked for your review.
+        </p>
         <fieldset>
           <legend className="text-sm mb-2">Sources</legend>
           <div className="flex flex-wrap gap-2">
@@ -404,7 +446,7 @@ export default function Home() {
               >
                 <option value="review">Ask me before broadening</option>
                 <option value="auto">
-                  Automatically try role synonyms once
+                  Automatically search related titles
                 </option>
                 <option value="off">Keep the exact search only</option>
               </select>
@@ -444,8 +486,8 @@ export default function Home() {
             className="text-xs mt-4"
             style={{ color: "var(--text-secondary)" }}
           >
-            Location filters require matching source text. Broadening never
-            removes these filters or changes your original ranking criteria.
+            Broadening keeps your experience, location and remote preferences.
+            Related roles are labelled so you can review their requirements.
           </p>
         </details>
         <button
@@ -456,7 +498,10 @@ export default function Home() {
         </button>
       </form>
       {run && (
-        <section className="glass rounded-2xl p-5 space-y-3" aria-live="polite">
+        <section
+          className="glass job-card rounded-2xl p-5 sm:p-6 space-y-4"
+          aria-live="polite"
+        >
           <div className="flex justify-between items-center">
             <h2 className="font-semibold capitalize">
               {run.status === "running"
@@ -509,17 +554,26 @@ export default function Home() {
         >
           <h2 className="font-semibold">Your review is needed</h2>
           <p className="text-sm">
-            No listings passed your filters. Approve a broader query to try
-            another search. We will still rank against your original role and
-            preserve your location preferences.
+            Search related titles while keeping your location, remote and
+            minimum score filters. Strict matching still requires all original
+            role terms.
           </p>
           <div className="flex flex-wrap gap-2">
+            {result.proposed_queries.length > 1 && (
+              <button
+                disabled={running}
+                onClick={() => approve(result.proposed_queries)}
+                className="btn-primary px-4 py-2 rounded-xl text-sm"
+              >
+                Search all suggested titles
+              </button>
+            )}
             {result.proposed_queries.map((proposal) => (
               <button
                 disabled={running}
                 key={proposal}
-                onClick={() => approve(proposal)}
-                className="btn-primary px-4 py-2 rounded-xl text-sm"
+                onClick={() => approve([proposal])}
+                className="btn-ghost px-4 py-2 rounded-xl text-sm"
               >
                 Approve “{proposal}”
               </button>
@@ -554,10 +608,47 @@ export default function Home() {
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
             >
+              <option value="recent">Newest postings first</option>
               <option value="score">Best evidence match</option>
               <option value="company">Company name</option>
             </select>
           </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              ["Listings reviewed", result.quality?.candidates || 0],
+              [
+                "Experience exclusions",
+                result.quality?.excluded?.experience || 0,
+              ],
+              [
+                "Known experience fit",
+                result.jobs.filter(
+                  (job) => job.experience_status === "meets_requirement",
+                ).length,
+              ],
+              [
+                "Experience needs review",
+                result.jobs.filter(
+                  (job) => job.experience_status !== "meets_requirement",
+                ).length,
+              ],
+            ].map(([label, count]) => (
+              <div className="glass rounded-xl p-4" key={label}>
+                <p className="text-2xl font-semibold tracking-tight">{count}</p>
+                <p className="text-xs mt-1 text-[var(--text-secondary)]">
+                  {label}
+                </p>
+              </div>
+            ))}
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={verifiedOnly}
+              onChange={(event) => setVerifiedOnly(event.target.checked)}
+            />
+            Only show listings with a known experience fit
+          </label>
           {result.warnings.length > 0 && (
             <details
               className="text-sm rounded-xl p-4"
@@ -575,15 +666,26 @@ export default function Home() {
           )}
           {sorted.length === 0 && (
             <p className="glass rounded-2xl p-8 text-center text-sm">
-              No listings met your criteria. Try a simpler role title or review
-              your filters.
+              {verifiedOnly && result.jobs.length
+                ? "No listings have a confirmed experience requirement. Turn off this filter to review the available listings."
+                : result.quality?.candidates
+                  ? "No listings passed every filter."
+                  : "The selected sources returned no readable listings. Try another source or retry later."}
+              {Object.entries(result.quality?.excluded ?? {})
+                .filter(([, count]) => count > 0)
+                .map(([filter, count]) => (
+                  <span key={filter} className="block mt-1">
+                    {count} excluded by{" "}
+                    {filter === "remote" ? "remote-only preference" : filter}
+                  </span>
+                ))}
             </p>
           )}
           <div className="grid md:grid-cols-2 gap-4">
             {sorted.map((job) => (
               <article
                 key={job.url}
-                className="glass rounded-2xl p-5 space-y-3"
+                className="glass job-card rounded-2xl p-5 sm:p-6 space-y-4"
               >
                 <div className="flex justify-between items-start gap-3">
                   <div>
@@ -594,9 +696,19 @@ export default function Home() {
                       {job.company || "Company not listed"}
                     </p>
                     <h3 className="font-semibold text-lg mt-1">{job.title}</h3>
+                    {job.match_reasons?.[0]?.startsWith("Related role:") && (
+                      <p className="text-xs mt-2 text-[var(--amber)]">
+                        {job.match_reasons[0]}
+                      </p>
+                    )}
                   </div>
                   <span className="tag-matched rounded-lg px-2 py-1 text-sm whitespace-nowrap">
-                    {Math.round(job.score * 100)}%
+                    <span className="block text-center">
+                      {Math.round(job.score * 100)}%
+                    </span>
+                    <span className="block text-[10px] font-normal">
+                      Match evidence
+                    </span>
                   </span>
                 </div>
                 <p
@@ -606,16 +718,70 @@ export default function Home() {
                   {job.location || "Location not listed"} · {job.source}
                   {job.salary ? ` · ${job.salary}` : ""}
                 </p>
+                <div
+                  className="rounded-xl p-3 text-xs"
+                  style={{
+                    background:
+                      job.experience_status === "meets_requirement"
+                        ? "var(--green-soft)"
+                        : "var(--amber-soft)",
+                  }}
+                >
+                  <p className="font-semibold">
+                    {job.experience_min != null
+                      ? `Requires ${job.experience_min}${job.experience_max != null ? ` to ${job.experience_max}` : "+"} years of experience`
+                      : "Experience requirement needs review"}
+                  </p>
+                  <p className="mt-1 text-[var(--text-secondary)]">
+                    {job.experience_status === "meets_requirement"
+                      ? "Your experience meets the extracted minimum. Review the other requirements before applying."
+                      : "We could not confirm the experience requirement. Check the original posting."}
+                  </p>
+                  {job.experience_evidence && (
+                    <p className="mt-2 italic break-words">
+                      {job.experience_evidence}
+                    </p>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-1">
+                  <span className="text-xs w-full" style={{ color: "var(--text-secondary)" }}>
+                    {job.posted_at ? "Posted " + new Date(job.posted_at).toLocaleDateString() : "Posting date unavailable"}
+                  </span>
                   {job.skills.map((skill) => (
                     <span
                       key={skill}
-                      className="tag rounded-md px-2 py-1 text-xs"
+                      className={`rounded-md px-2 py-1 text-xs ${job.matched_skills.some((matched) => matched.trim().toLowerCase() === skill.trim().toLowerCase()) ? "tag-matched" : "tag"}`}
                     >
                       {skill}
                     </span>
                   ))}
                 </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {job.skills.length
+                    ? `${job.matched_skills.length} of ${job.skills.length} listed skills matched`
+                    : "No explicit skills extracted. Review the posting before applying."}
+                </p>
+                {job.missing_skills.length > 0 && (
+                  <p className="text-xs text-[var(--amber)]">
+                    Skills to review - {job.missing_skills.join(", ")}
+                  </p>
+                )}
+                <details className="border-t border-[var(--border)] pt-3">
+                  <summary className="text-xs cursor-pointer font-medium">
+                    {job.details_status === "complete"
+                      ? "Read job description"
+                      : "Available posting details"}
+                  </summary>
+                  <p className="text-xs mt-2 text-[var(--text-secondary)]">
+                    {job.details_status === "complete"
+                      ? "Description retrieved from the posting."
+                      : "Full posting could not be retrieved. The information below may be incomplete."}
+                  </p>
+                  <p className="whitespace-pre-wrap break-words text-sm leading-relaxed mt-3 max-h-96 overflow-y-auto">
+                    {job.description ||
+                      "No description available. Open the original listing to review the requirements."}
+                  </p>
+                </details>
                 <details>
                   <summary
                     className="text-xs cursor-pointer"

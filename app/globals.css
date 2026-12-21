@@ -431,3 +431,38 @@ select option {
     scroll-behavior: auto !important;
   }
 }
+
+.search-hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: radial-gradient(ellipse at 100% 0%, var(--accent-soft), transparent 65%), var(--bg-card);
+  box-shadow: var(--shadow);
+}
+.job-card {
+  min-width: 0;
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+.job-card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-lg);
+}
+input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .job-card { transition: none; }
+}
+
+/* Gentle entry and interaction feedback with an accessible motion preference. */
+@media (prefers-reduced-motion: no-preference) {
+  main article { animation: postingEnter 320ms ease-out both; }
+  main article:nth-child(2n) { animation-delay: 60ms; }
+  main article:nth-child(3n) { animation-delay: 100ms; }
+  main article { transition: transform 180ms ease, box-shadow 180ms ease; }
+  main article:hover { transform: translateY(-3px); box-shadow: 0 12px 28px #0002; }
+  button { transition: transform 160ms ease, background-color 160ms ease; }
+  button:active:not(:disabled) { transform: scale(.98); }
+  @keyframes postingEnter {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
