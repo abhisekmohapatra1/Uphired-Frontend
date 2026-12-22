@@ -10,6 +10,8 @@ type Job = {
   score: number;
   url: string;
   posted_at?: string;
+  valid_through?: string;
+  application_status?: string | null;
   skills: string[];
   matched_skills: string[];
   missing_skills: string[];
@@ -81,6 +83,9 @@ export default function Home() {
   const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [windowDays, setWindowDays] = useState(0);
+  const [matchedOnly, setMatchedOnly] = useState(false);
+  const [now, setNow] = useState(0);
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [sortBy, setSortBy] = useState("recent");
   const [history, setHistory] = useState<History[] | null>(null);
@@ -104,6 +109,7 @@ export default function Home() {
         const next = await api<Run>(`/job-results/${workflowId}`);
         if (stopped) return;
         failures = 0;
+        setNow(Date.now());
         setRun(next);
         setError("");
         if (next.status === "running") timer = setTimeout(poll, 1500);
@@ -139,6 +145,9 @@ export default function Home() {
     setRun({ status: "running", logs: [] });
     setWorkflowId(id);
     setHistory(null);
+    setWindowDays(0);
+    setMatchedOnly(false);
+    setVerifiedOnly(false);
     setPollRevision((value) => value + 1);
   }
   async function search(event: React.FormEvent) {
@@ -196,20 +205,41 @@ export default function Home() {
     }
   }
   const result = run?.result;
-  const sorted = (result?.jobs || [])
+  useEffect(() => {
+    if (!result) return;
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, [result]);
+  const available = (result?.jobs || []).filter((job) => {
+    if (!job.valid_through) return true;
+    const deadline = Date.parse(
+      job.valid_through.length === 10
+        ? job.valid_through + "T23:59:59.999Z"
+        : job.valid_through,
+    );
+    return !Number.isFinite(deadline) || deadline > now;
+  });
+  const sorted = available
+    .filter(
+      (job) =>
+        !windowDays ||
+        Date.parse(job.posted_at || "") >= now - windowDays * 86400000,
+    )
+    .filter((job) => !matchedOnly || job.matched_skills.length > 0)
     .filter(
       (job) => !verifiedOnly || job.experience_status === "meets_requirement",
     )
     .slice()
     .sort((a, b) =>
       sortBy === "recent"
-        ? (Date.parse(b.posted_at || "") || 0) - (Date.parse(a.posted_at || "") || 0) || b.score - a.score
+        ? (Date.parse(b.posted_at || "") || 0) -
+            (Date.parse(a.posted_at || "") || 0) || b.score - a.score
         : sortBy === "score"
-        ? b.score - a.score
-        : a.company.localeCompare(b.company),
+          ? b.score - a.score
+          : a.company.localeCompare(b.company),
     );
   const missing = Object.entries(
-    (result?.jobs || []).reduce<Record<string, number>>((counts, job) => {
+    sorted.reduce<Record<string, number>>((counts, job) => {
       for (const skill of job.missing_skills || [])
         counts[skill] = (counts[skill] || 0) + 1;
       return counts;
@@ -225,7 +255,7 @@ export default function Home() {
           className="text-xs uppercase tracking-widest"
           style={{ color: "var(--accent)" }}
         >
-          YOUR NEXT CHAPTER
+          JOB SEARCH
         </p>
         <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mt-4 max-w-xl leading-tight">
           Find a role that fits you.
@@ -234,15 +264,15 @@ export default function Home() {
           className="mt-3 text-sm max-w-2xl"
           style={{ color: "var(--text-secondary)" }}
         >
-          Search six sources, understand why a job matches, and keep your next
-          steps in one workspace.
+          Compare recent openings against your experience and skills. Save a
+          shortlist and track each application.
         </p>
         <div className="flex gap-3 mt-5">
           <Link
             href="/applications"
             className="btn-primary px-4 py-2 rounded-xl text-sm"
           >
-            Your workspace →
+            Workspace →
           </Link>
           <button
             onClick={loadHistory}
@@ -320,7 +350,8 @@ export default function Home() {
             </h2>
           </div>
           <span className="tag rounded-full px-3 py-1 text-xs">
-            Search across {activeSites.length} sources
+            {activeSites.length}{" "}
+            {activeSites.length === 1 ? "source" : "sources"} selected
           </span>
         </div>
         <button
@@ -374,6 +405,7 @@ export default function Home() {
               type="number"
               min={0}
               max={50}
+              step="any"
               value={experience}
               onChange={(e) => setExperience(Number(e.target.value))}
               className={field}
@@ -590,7 +622,8 @@ export default function Home() {
           <div className="flex flex-wrap justify-between gap-3 items-center">
             <div>
               <h2 className="text-xl font-semibold">
-                {sorted.length} relevant opportunities
+                {sorted.length}{" "}
+                {sorted.length === 1 ? "opportunity" : "opportunities"}
               </h2>
               <p
                 className="text-xs mt-1"
@@ -622,13 +655,13 @@ export default function Home() {
               ],
               [
                 "Known experience fit",
-                result.jobs.filter(
+                available.filter(
                   (job) => job.experience_status === "meets_requirement",
                 ).length,
               ],
               [
                 "Experience needs review",
-                result.jobs.filter(
+                available.filter(
                   (job) => job.experience_status !== "meets_requirement",
                 ).length,
               ],
@@ -641,14 +674,69 @@ export default function Home() {
               </div>
             ))}
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={verifiedOnly}
-              onChange={(event) => setVerifiedOnly(event.target.checked)}
-            />
-            Only show listings with a known experience fit
-          </label>
+          <div className="glass rounded-2xl p-4 space-y-3">
+            <div
+              className="flex flex-wrap items-center gap-2"
+              role="group"
+              aria-label="Posting age"
+            >
+              <span className="text-sm font-medium mr-2">Posted</span>
+              {[0, 1, 7, 30].map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  aria-pressed={windowDays === days}
+                  onClick={() => setWindowDays(days)}
+                  className={`rounded-xl px-3 py-2 text-xs ${windowDays === days ? "btn-primary" : "btn-ghost"}`}
+                >
+                  {days === 0
+                    ? "Any time"
+                    : days === 1
+                      ? "Last 24 hours"
+                      : `Last ${days} days`}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-4 text-sm">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={verifiedOnly}
+                  onChange={(e) => setVerifiedOnly(e.target.checked)}
+                />
+                Known experience fit only
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={matchedOnly}
+                  onChange={(e) => setMatchedOnly(e.target.checked)}
+                />
+                At least one matching skill
+              </label>
+              {(windowDays > 0 || verifiedOnly || matchedOnly) && (
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => {
+                    setWindowDays(0);
+                    setVerifiedOnly(false);
+                    setMatchedOnly(false);
+                  }}
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Showing {sorted.length} of {available.length} listings.{" "}
+              {windowDays > 0 && "Listings without a posting date are hidden."}
+              {result.quality?.excluded?.expired ||
+              available.length < result.jobs.length
+                ? " Listings past their published deadline are excluded."
+                : ""}
+            </p>
+          </div>
           {result.warnings.length > 0 && (
             <details
               className="text-sm rounded-xl p-4"
@@ -666,8 +754,8 @@ export default function Home() {
           )}
           {sorted.length === 0 && (
             <p className="glass rounded-2xl p-8 text-center text-sm">
-              {verifiedOnly && result.jobs.length
-                ? "No listings have a confirmed experience requirement. Turn off this filter to review the available listings."
+              {available.length
+                ? "No jobs match this combination. Clear filters to see all available listings."
                 : result.quality?.candidates
                   ? "No listings passed every filter."
                   : "The selected sources returned no readable listings. Try another source or retry later."}
@@ -687,7 +775,7 @@ export default function Home() {
                 key={job.url}
                 className="glass job-card rounded-2xl p-5 sm:p-6 space-y-4"
               >
-                <div className="flex justify-between items-start gap-3">
+                <div className="flex flex-wrap justify-between items-start gap-3">
                   <div>
                     <p
                       className="text-xs uppercase tracking-wide"
@@ -702,13 +790,12 @@ export default function Home() {
                       </p>
                     )}
                   </div>
-                  <span className="tag-matched rounded-lg px-2 py-1 text-sm whitespace-nowrap">
-                    <span className="block text-center">
-                      {Math.round(job.score * 100)}%
-                    </span>
-                    <span className="block text-[10px] font-normal">
-                      Match evidence
-                    </span>
+                  <span
+                    className={`rounded-lg px-2 py-1 text-xs shrink-0 ${job.experience_status === "meets_requirement" ? "tag-matched" : "tag"}`}
+                  >
+                    {job.experience_status === "meets_requirement"
+                      ? "Minimum met"
+                      : "Check experience"}
                   </span>
                 </div>
                 <p
@@ -728,14 +815,17 @@ export default function Home() {
                   }}
                 >
                   <p className="font-semibold">
-                    {job.experience_min != null
+                    {job.experience_status === "meets_requirement" &&
+                    job.experience_min != null
                       ? `Requires ${job.experience_min}${job.experience_max != null ? ` to ${job.experience_max}` : "+"} years of experience`
                       : "Experience requirement needs review"}
                   </p>
                   <p className="mt-1 text-[var(--text-secondary)]">
                     {job.experience_status === "meets_requirement"
                       ? "Your experience meets the extracted minimum. Review the other requirements before applying."
-                      : "We could not confirm the experience requirement. Check the original posting."}
+                      : job.experience_min != null
+                        ? "The senior title may require more overall experience than the years quoted below. Check the original posting."
+                        : "We could not confirm the experience requirement. Check the original posting."}
                   </p>
                   {job.experience_evidence && (
                     <p className="mt-2 italic break-words">
@@ -744,8 +834,13 @@ export default function Home() {
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  <span className="text-xs w-full" style={{ color: "var(--text-secondary)" }}>
-                    {job.posted_at ? "Posted " + new Date(job.posted_at).toLocaleDateString() : "Posting date unavailable"}
+                  <span
+                    className="text-xs w-full"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {job.posted_at
+                      ? "Posted " + new Date(job.posted_at).toLocaleDateString()
+                      : "Posting date unavailable"}
                   </span>
                   {job.skills.map((skill) => (
                     <span
@@ -789,6 +884,10 @@ export default function Home() {
                   >
                     Why this matches
                   </summary>
+                  <p className="text-xs mt-2">
+                    Role and skill score {Math.round(job.score * 100)}%.
+                    Experience is checked separately.
+                  </p>
                   <ul className="text-xs space-y-1 mt-2">
                     {job.match_reasons.map((reason) => (
                       <li key={reason}>{reason}</li>
@@ -811,7 +910,36 @@ export default function Home() {
                       >
                         View original listing ↗
                       </a>
-                      <SaveJob job={job} />
+                      {job.application_status ? (
+                        <Link
+                          href="/applications"
+                          className="btn-ghost text-xs px-3 py-2 rounded-lg"
+                        >
+                          {job.application_status === "saved"
+                            ? "Saved to workspace"
+                            : `Workspace - ${job.application_status}`}
+                        </Link>
+                      ) : (
+                        <SaveJob
+                          job={job}
+                          onSaved={() =>
+                            setRun((prev) => {
+                              if (!prev?.result) return prev;
+                              return {
+                                ...prev,
+                                result: {
+                                  ...prev.result,
+                                  jobs: prev.result.jobs.map((item) =>
+                                    item.url === job.url
+                                      ? { ...item, application_status: "saved" }
+                                      : item,
+                                  ),
+                                },
+                              };
+                            })
+                          }
+                        />
+                      )}
                     </>
                   )}
                 </div>
@@ -827,8 +955,8 @@ export default function Home() {
             className="text-xs mt-1 mb-4"
             style={{ color: "var(--text-secondary)" }}
           >
-            Listed requirements absent from your skill list, ordered by
-            frequency. These are not inferred requirements.
+            Skills mentioned in the visible roles that are missing from your
+            profile. Some may be optional.
           </p>
           <div className="flex flex-wrap gap-2">
             {missing.map(([skill, count]) => (
@@ -839,7 +967,7 @@ export default function Home() {
           </div>
         </section>
       )}
-      {result?.report && (
+      {result?.report && sorted.length === result.jobs.length && (
         <section className="glass rounded-2xl p-6">
           <h2 className="font-semibold mb-3">Search summary</h2>
           <p

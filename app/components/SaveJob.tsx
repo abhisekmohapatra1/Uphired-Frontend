@@ -4,7 +4,9 @@ import { api } from "../lib/api";
 
 export default function SaveJob({
   job,
+  onSaved,
 }: {
+  onSaved?: () => void;
   job: {
     title: string;
     company: string;
@@ -30,6 +32,7 @@ export default function SaveJob({
         }),
       });
       setState("saved");
+      onSaved?.();
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not save job";
       if (message.includes("already")) setState("saved");

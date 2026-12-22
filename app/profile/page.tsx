@@ -474,6 +474,7 @@ export default function ProfilePage() {
                 min={0}
                 max={50}
                 className="input w-full px-3 py-2 rounded-xl"
+                step="any"
                 value={profile.experience_years || 0}
                 onChange={(e) =>
                   updateField("experience_years", Number(e.target.value))

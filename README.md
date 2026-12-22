@@ -46,3 +46,10 @@ For the browser smoke test, follow `../Uphired-Backend/README.md`. It uses a fix
 Search results and applications are stored by the backend. Only the bearer token, theme preference, and active search identifier live in localStorage. LocalStorage tokens are appropriate for this portfolio prototype, but require a deliberate review before a public deployment. No mail reminders, automatic applications, password resets, or offline service worker are implemented.
 
 Use the backend README for scoring details, API contracts, single-worker limitations, and source reliability constraints.
+
+
+### Reviewing results
+
+Use the posting age controls for the last 24 hours, 7 days or 30 days. A selected time window hides listings without a known date. Combine this with the experience and skill filters, or clear the filters to review everything. Known expired postings stay excluded. Open the match explanation to see the role and skill score separately from experience.
+
+Search history shows the current application stage for tracked listings. The application export omits private notes by default. Select Include private notes in CSV only when you want those notes in the downloaded file.

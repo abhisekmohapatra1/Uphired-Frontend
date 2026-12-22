@@ -30,7 +30,14 @@ type Summary = {
   follow_ups_due: number;
 };
 type Activity = { id: number; message: string; created_at: string };
-const stageColors: Record<Stage, string> = { saved: "var(--text-secondary)", applied: "var(--accent)", interview: "var(--amber)", offer: "var(--green)", rejected: "var(--red)", withdrawn: "var(--text-secondary)" };
+const stageColors: Record<Stage, string> = {
+  saved: "var(--text-secondary)",
+  applied: "var(--accent)",
+  interview: "var(--amber)",
+  offer: "var(--green)",
+  rejected: "var(--red)",
+  withdrawn: "var(--text-secondary)",
+};
 const fieldClass = "input w-full px-3 py-2.5 rounded-xl text-sm";
 
 function ApplicationCard({
@@ -104,7 +111,15 @@ function ApplicationCard({
             {item.company}
           </p>
           <h2 className="font-semibold text-lg mt-1">{item.title}</h2>
-          <span className="inline-flex rounded-full border px-2.5 py-1 text-xs capitalize mt-2" style={{ color: stageColors[item.status], borderColor: "var(--border)" }}>{item.status}</span>
+          <span
+            className="inline-flex rounded-full border px-2.5 py-1 text-xs capitalize mt-2"
+            style={{
+              color: stageColors[item.status],
+              borderColor: "var(--border)",
+            }}
+          >
+            {item.status}
+          </span>
           <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
             {item.location || "Location not listed"}
           </p>
@@ -178,7 +193,14 @@ function ApplicationCard({
           Remove
         </button>
       </div>
-      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Updated {new Date(item.updated_at.endsWith("Z") ? item.updated_at : item.updated_at + "Z").toLocaleDateString()}</p>
+      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+        Updated{" "}
+        {new Date(
+          item.updated_at.endsWith("Z")
+            ? item.updated_at
+            : item.updated_at + "Z",
+        ).toLocaleDateString()}
+      </p>
       {confirmDelete && (
         <div
           className="rounded-xl p-3 text-sm space-y-2"
@@ -217,6 +239,7 @@ function ApplicationCard({
 }
 
 export default function ApplicationsPage() {
+  const [includeNotes, setIncludeNotes] = useState(false);
   const [items, setItems] = useState<Application[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [total, setTotal] = useState(0);
@@ -283,7 +306,10 @@ export default function ApplicationsPage() {
     try {
       await api("/applications", {
         method: "POST",
-        body: JSON.stringify({ ...Object.fromEntries(form), follow_up: form.get("follow_up") || null }),
+        body: JSON.stringify({
+          ...Object.fromEntries(form),
+          follow_up: form.get("follow_up") || null,
+        }),
       });
       setAdding(false);
       setPage(0);
@@ -319,7 +345,7 @@ export default function ApplicationsPage() {
             onClick={async () => {
               try {
                 await download(
-                  `/applications/export?${new URLSearchParams({ q: query, overdue: String(overdue), ...(stage ? { status: stage } : {}) })}`,
+                  `/applications/export?${new URLSearchParams({ include_notes: String(includeNotes), q: query, overdue: String(overdue), ...(stage ? { status: stage } : {}) })}`,
                   "uphired-applications.csv",
                 );
               } catch (e) {
@@ -338,7 +364,18 @@ export default function ApplicationsPage() {
           </button>
         </div>
       </header>
-      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>Export CSV downloads every application matching your filters, ready to open in Excel or Google Sheets. Update the stage after applying on the employer website.</p>
+      <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+        Export all matching applications to Excel or Google Sheets. Private
+        notes are excluded by default.
+      </p>
+      <label className="flex gap-2 items-center text-sm">
+        <input
+          type="checkbox"
+          checked={includeNotes}
+          onChange={(e) => setIncludeNotes(e.target.checked)}
+        />
+        Include private notes in CSV
+      </label>
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
@@ -401,12 +438,35 @@ export default function ApplicationsPage() {
             ))}
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
-            <label className="text-xs space-y-1">Initial stage
-              <select name="status" defaultValue="applied" className={fieldClass}>{stages.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select>
+            <label className="text-xs space-y-1">
+              Initial stage
+              <select
+                name="status"
+                defaultValue="applied"
+                className={fieldClass}
+              >
+                {stages.map((s) => (
+                  <option key={s} value={s}>
+                    {s[0].toUpperCase() + s.slice(1)}
+                  </option>
+                ))}
+              </select>
             </label>
-            <label className="text-xs space-y-1">Follow-up date<input type="date" name="follow_up" className={fieldClass} /></label>
+            <label className="text-xs space-y-1">
+              Follow-up date
+              <input type="date" name="follow_up" className={fieldClass} />
+            </label>
           </div>
-          <label className="block text-xs space-y-1">Private notes<textarea name="notes" maxLength={10000} rows={3} className={fieldClass} placeholder="Contact details, application reference, or next steps" /></label>
+          <label className="block text-xs space-y-1">
+            Private notes
+            <textarea
+              name="notes"
+              maxLength={10000}
+              rows={3}
+              className={fieldClass}
+              placeholder="Contact details, application reference, or next steps"
+            />
+          </label>
           <button
             className="btn-primary px-4 py-2 rounded-xl text-sm"
             disabled={busy}
